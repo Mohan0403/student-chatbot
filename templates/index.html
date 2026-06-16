@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Student Chatbot</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+
+</head>
+
+<body>
+    <main class="app-shell">
+        <div class="workspace">
+            <aside class="history-panel">
+                <div class="history-header">
+                    <div>
+                        <p class="eyebrow eyebrow-dark">History</p>
+                        <h2>Recent chats</h2>
+                    </div>
+                    <button type="button" class="ghost-button" onclick="clearHistory()">Clear</button>
+                </div>
+
+                <div id="history-list" class="history-list">
+                    <div class="history-empty">
+                        <strong>No saved chats yet.</strong>
+                        <p>Your recent conversations will appear here.</p>
+                    </div>
+                </div>
+            </aside>
+
+            <section class="chat-card">
+                <header class="chat-header">
+                    <div>
+                        <p class="eyebrow">Student Assistant</p>
+                        <h1>Student Chatbot</h1>
+                        <p class="subtitle">Ask questions, brainstorm ideas, or just start a conversation.</p>
+                    </div>
+                    <div class="status-pill">
+                        <span class="status-dot"></span>
+                        Online
+                    </div>
+                </header>
+
+                <div id="chat-box" class="chat-box">
+                    <div class="message bot-message message-intro">
+                        <span class="message-label">Bot</span>
+                        <p>Hello! I am ready when you are.</p>
+                    </div>
+                </div>
+
+                <form class="composer" onsubmit="sendMessage(event)">
+                    <label class="sr-only" for="user-input">Type your message</label>
+                    <input
+                        type="text"
+                        id="user-input"
+                        placeholder="Type your message"
+                        autocomplete="off"
+                    >
+                    <button type="submit">
+                        Send
+                    </button>
+                </form>
+            </section>
+        </div>
+    </main>
+
+<script>
+    const EMPTY_HISTORY_HTML = `
+        <div class="history-empty">
+            <strong>No saved chats yet.</strong>
+            <p>Your recent conversations will appear here.</p>
+        </div>
+    `;
+
+    async function fetchHistory() {
+        const response = await fetch("/history");
+        if (!response.ok) {
+            throw new Error("Failed to load history");
+        }
+        const data = await response.json();
+        return data.history || [];
+    }
+
+    function formatPreview(text) {
+        return text.length > 70 ? `${text.slice(0, 70).trim()}...` : text;
+    }
+
+    function formatTimestamp(value) {
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) {
+            return value;
+        }
+        return date.toLocaleString([], {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+        });
+    }
+
+    function renderHistory(history) {
+        const historyList = document.getElementById("history-list");
+
+        if (!history.length) {
+            historyList.innerHTML = EMPTY_HISTORY_HTML;
+            return;
+        }
+
+        historyList.innerHTML = "";
+
+        history.forEach((entry) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "history-item";
+            button.onclick = () => focusChat(entry.id);
+
+            const title = document.createElement("span");
+            title.className = "history-title";
+            title.textContent = formatPreview(entry.prompt);
+
+            const preview = document.createElement("span");
+            preview.className = "history-preview";
+            preview.textContent = formatPreview(entry.response);
+
+            const time = document.createElement("span");
+            time.className = "history-time";
+            time.textContent = formatTimestamp(entry.created_at);
+
+            button.appendChild(title);
+            button.appendChild(preview);
+            button.appendChild(time);
+            historyList.appendChild(button);
+        });
+    }
+
+    function focusChat(id) {
+        const target = document.getElementById(`chat-${id}`);
+        if (target) {
+            target.scrollIntoView({ behavior: "smooth", block: "center" });
+            target.classList.add("history-focus");
+            setTimeout(() => target.classList.remove("history-focus"), 1200);
+        }
+    }
+
+    async function loadHistory() {
+        const historyList = document.getElementById("history-list");
+        try {
+            const history = await fetchHistory();
+            renderHistory(history);
+        } catch (error) {
+            historyList.innerHTML = EMPTY_HISTORY_HTML;
+        }
+    }
+
+    async function clearHistory() {
+        await fetch("/history", { method: "DELETE" });
+        renderHistory([]);
+    }
+
+    function appendBubble(container, label, text, className, id) {
+        const bubble = document.createElement("div");
+        bubble.className = className;
+        if (id) {
+            bubble.id = id;
+        }
+        bubble.innerHTML = `
+            <span class="message-label">${label}</span>
+            <p></p>
+        `;
+        bubble.querySelector("p").textContent = text;
+        container.appendChild(bubble);
+        return bubble;
+    }
+
+    loadHistory();
+
+    async function sendMessage(event) {
+        if (event) {
+            event.preventDefault();
+        }
+
+        let input = document.getElementById("user-input");
+        let message = input.value;
+
+        if (message.trim() === "") {
+            return;
+        }
+
+        let chatBox = document.getElementById("chat-box");
+
+        const userBubble = appendBubble(chatBox, "You", message, "message user-message");
+
+        input.value = "";
+        input.focus();
+
+        const loadingBubble = appendBubble(chatBox, "Bot", "Thinking...", "message bot-message loading-message");
+        chatBox.scrollTop = chatBox.scrollHeight;
+
+        const response = await fetch("/chat", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                message: message
+            })
+        });
+
+        const data = await response.json();
+
+        loadingBubble.remove();
+
+        appendBubble(chatBox, "Bot", data.response, "message bot-message");
+
+        if (data.history_id) {
+            userBubble.id = `chat-${data.history_id}`;
+        }
+
+        loadHistory();
+
+        chatBox.scrollTop = chatBox.scrollHeight;
+    }
+</script>
+
+</body>
+</html>
